@@ -125,7 +125,7 @@ $('orderUp').onclick=()=>moveLibraryFile(current,-1);$('orderDown').onclick=()=>
 let deleteIds=[];function selectedIds(){return current?[current]:[]}$('pagePrev').onclick=()=>{page--;drawLibrary()};$('pageNext').onclick=()=>{page++;drawLibrary()};
 $('clear').onclick=()=>{deleteIds=selectedIds();if(!deleteIds.length&&current)deleteIds=[current];let ds=library.filter(x=>deleteIds.includes(x.id));if(!ds.length){feedback('삭제할 자료를 선택하세요.');return} $('deleteMessage').textContent=ds.map(x=>x.name).join(', ')+' · '+ds.length+'개 자료를 삭제할까요?';$('deletePanel').hidden=false;};
 $('deleteCancel').onclick=()=>{$('deletePanel').hidden=true;deleteIds=[]};
-$('deleteConfirm').onclick=()=>{if(!deleteIds.length)return;stop();let old=current;library=library.filter(x=>!deleteIds.includes(x.id));if(!library.some(x=>x.id===old)){let d=library[0];current=d?.id||null;rows=d?.rows||[];idx=d?.idx||0}deleteIds=[];$('deletePanel').hidden=true;render();feedback(storageOK?'자료 삭제 및 저장 완료':'자료 삭제됨 · 브라우저 저장 실패, Google 연결 상태를 확인하세요.')};
+$('deleteConfirm').onclick=()=>{if(!deleteIds.length)return;stop();recordDeletedFiles(deleteIds);let old=current;library=library.filter(x=>!deleteIds.includes(x.id));if(!library.some(x=>x.id===old)){let d=library[0];current=d?.id||null;rows=d?.rows||[];idx=d?.idx||0}deleteIds=[];$('deletePanel').hidden=true;render();feedback(storageOK?(connected?'자료 삭제 · Drive 동기화 대기':'자료 삭제 · 기기에 저장됨'):'자료 삭제됨 · 브라우저 저장 실패, Google 연결 상태를 확인하세요.')};
 $('rename').onclick=()=>{let ids=selectedIds();if(ids.length>1)return feedback('자료 하나를 선택하세요.');let d=library.find(x=>x.id===(ids[0]||current));if(!d)return feedback('자료를 선택하세요.');beginEdit(d)};
 
 let editTarget=null;function closeEdit(){$('editPanel').hidden=true;editTarget=null} $('edit').onclick=()=>{if(!rows.length)return;stop();editTarget={id:current,i:idx};$('editEn').value=rows[idx][0];$('editKo').value=rows[idx][1];$('editPanel').hidden=false;$('editEn').focus()};$('editCancel').onclick=closeEdit;$('editSave').onclick=()=>{if(!editTarget||editTarget.id!==current||!rows[editTarget.i])return closeEdit();let en=$('editEn').value.trim();if(!en)return;rows[editTarget.i][0]=en;rows[editTarget.i][1]=$('editKo').value;closeEdit();render()};let removeTarget=null;$('remove').onclick=()=>{if(!rows.length)return;stop();removeTarget={id:current,i:idx};$('removePanel').hidden=false};$('removeCancel').onclick=()=>{$('removePanel').hidden=true;removeTarget=null};$('removeConfirm').onclick=()=>{if(removeTarget?.id===current){rows.splice(removeTarget.i,1);idx=Math.max(0,Math.min(idx,rows.length-1));render()}$('removePanel').hidden=true;removeTarget=null};$('play').onclick=()=>active?stop():start();$('stop').onclick=stop;function stepSentence(delta){if($('mode').value!=='stars')return move(idx+delta);let stars=starIndices(),target=delta<0?[...stars].reverse().find(i=>i<idx):stars.find(i=>i>idx);if(target!==undefined)move(target)}
@@ -133,8 +133,36 @@ $('prev').onclick=()=>stepSentence(-1);$('next').onclick=()=>stepSentence(1);for
 const cloudName='Daenglish-library.json', scope='https://www.googleapis.com/auth/drive.file';
 const cloudOrigin='https://seonghee2222.github.io', cloudKey='daenglish-drive-session-v1';
 let expiresAt=0, expiryTimer=null, dirty=false, remembered=false, authorizing=false, issue='', lastSync=0;
-let session,applyingCloud=false,verifiedAdmin=false,verifiedOwner=null;
-const ownerKey='daenglish-library-owner-v1',starPrefix='daenglish-star-pending-v1:';
+let session,applyingCloud=false,verifiedAdmin=false,verifiedOwner=null,syncConflict=false;
+const ownerKey='daenglish-library-owner-v1',starPrefix='daenglish-star-pending-v1:',deletePrefix='daenglish-delete-pending-v1:';
+function readDeletedFiles(owner){
+  if(!owner)return [];
+  try{let ids=JSON.parse(localStorage.getItem(deletePrefix+owner)||'[]');return Array.isArray(ids)?ids.filter(id=>typeof id==='string'):[]}
+  catch{return []}
+}
+function writeDeletedFiles(owner,ids){
+  if(!owner)return;
+  try{if(ids.length)localStorage.setItem(deletePrefix+owner,JSON.stringify([...new Set(ids)]));else localStorage.removeItem(deletePrefix+owner)}
+  catch{$('storageState').textContent='삭제 기록을 기기에 저장하지 못했어요. Drive 동기화를 확인하세요.'}
+}
+function recordDeletedFiles(ids){
+  if(localOwner)writeDeletedFiles(localOwner,[...readDeletedFiles(localOwner),...ids]);
+}
+function pruneDeleted(data,ids){
+  if(!ids.length)return false;
+  const previous=data.library.length;
+  const removed=new Set(ids);
+  data.library=data.library.filter(d=>!removed.has(d.id));
+  if(!data.library.some(d=>d.id===data.current))data.current=data.library[0]?.id||null;
+  return previous!==data.library.length;
+}
+function clearSyncedDeletes(data,owner,submitted){
+  const present=new Set(data.library.map(d=>d.id)),sent=new Set(submitted);
+  writeDeletedFiles(owner,readDeletedFiles(owner).filter(id=>!sent.has(id)||present.has(id)));
+}
+function sameStudyContent(a,b){
+  return JSON.stringify(a.map(({idx,...d})=>d))===JSON.stringify(b.map(({idx,...d})=>d));
+}
 let localOwner=null;
 try{localOwner=localStorage.getItem(ownerKey)}catch{}
 function readStars(owner){try{return owner?JSON.parse(localStorage.getItem(starPrefix+owner)||'{}'):{} }catch{return {}}}
@@ -179,7 +207,7 @@ async function verifyDriveUser(){
 try{session=JSON.parse(sessionStorage.getItem(cloudKey))}catch{}
 function rememberCloud(){
   try{
-    if(remembered)sessionStorage.setItem(cloudKey,JSON.stringify({access,expiresAt,remoteId,baseline,dirty,lastSync,issue,owner:verifiedOwner||session?.owner||null}));
+    if(remembered)sessionStorage.setItem(cloudKey,JSON.stringify({access,expiresAt,remoteId,baseline,dirty,lastSync,issue,syncConflict,owner:verifiedOwner||session?.owner||null}));
     else sessionStorage.removeItem(cloudKey);
   }catch{}
 }
@@ -190,7 +218,7 @@ function cloudStatus(message,problem=false){
   const linked=connected&&!!access&&Date.now()<expiresAt;
   document.documentElement.dataset.driveConnected=String(linked);
   const button=$('cloudConnect');
-  button.title=connected?'Google Drive 동기화':remembered?'Google 계정 다시 연결':'Google 계정 연결';
+  button.title=connected?(syncConflict?'Google Drive 동기화 확인':'Google Drive 동기화'):remembered?'Google 계정 다시 연결':'Google 계정 연결';
   button.setAttribute('aria-label',button.title+' · '+message);
   if(problem)button.title+=' · '+message;
   $('cloudDisconnect').hidden=!(linked&&verifiedAdmin);
@@ -229,25 +257,29 @@ function valid(b){return b&&Array.isArray(b.library)&&b.library.every(d=>typeof 
 function applyCloud(b){stop();loadFailed=false;library=b.library;let d=library.find(x=>x.id===b.current)||library[0];current=d?.id||null;rows=d?.rows||[];idx=Math.max(0,Math.min(Number(d?.idx)||0,Math.max(0,rows.length-1)));for(let k of ['accent','voice','rate','repeat','gap','mode'])if(b.settings?.[k]!=null)$(k).value=b.settings[k];$('chain').checked=!!b.settings?.chain;render()}
 const driveFile=(id,query)=>'drive/v3/files/'+encodeURIComponent(id)+'?'+query;
 async function restoreCloud(file,interactive){
-  const sameFile=remoteId===file.id;
-  if(sameFile&&baseline===file.version&&!loadFailed&&hasLocalLibrary()&&localOwner===verifiedOwner){
-    if(Object.keys(readStars(verifiedOwner)).length)dirty=true;
+  const sameFile=remoteId===file.id,pendingDeletes=readDeletedFiles(verifiedOwner);
+  const localHasDeleted=library.some(d=>pendingDeletes.includes(d.id));
+  if(sameFile&&baseline===file.version&&!syncConflict&&!localHasDeleted&&!loadFailed&&hasLocalLibrary()&&localOwner===verifiedOwner){
+    if(Object.keys(readStars(verifiedOwner)).length||pendingDeletes.length)dirty=true;
     return true;
   }
   const data=await api(driveFile(file.id,'alt=media'));
   if(!valid(data))throw Error('Drive 백업 형식 오류');
+  clearSyncedDeletes(data,verifiedOwner,pendingDeletes);
   clearSyncedStars(data,verifiedOwner,readStars(verifiedOwner));
+  const deletesChanged=pruneDeleted(data,pendingDeletes);
   const starsChanged=mergeStars(data,verifiedOwner);
-  if((library.length||dirty)&&JSON.stringify(data.library)!==JSON.stringify(library)){
+  if((library.length||dirty)&&!sameStudyContent(data.library,library)){
     if(!interactive){
-      if(dirty)throw Error('다른 기기에서도 변경됨 · 로컬 자료를 보관했어요');
-    }else if(!confirm('이 계정의 Drive 자료로 현재 자료를 교체할까요?'))return false;
+      if(dirty||syncConflict){syncConflict=true;throw Error('다른 기기에서도 변경됨 · Google 버튼에서 동기화를 확인하세요')}
+    }else if(!confirm(pendingDeletes.length?'삭제한 자료를 제외한 Drive 자료로 현재 자료를 교체할까요?':'이 계정의 Drive 자료로 현재 자료를 교체할까요?'))return false;
   }
   applyingCloud=true;
   try{applyCloud(data)}finally{applyingCloud=false}
   remoteId=file.id;
   baseline=file.version;
-  dirty=starsChanged;
+  dirty=starsChanged||deletesChanged;
+  syncConflict=false;
   return true;
 }
 async function findDriveBackup(){
@@ -265,17 +297,20 @@ async function openCloud(interactive){
     if(localOwner!==verifiedOwner){
       // On an existing authenticated session from the previous release, retain its known baseline.
       if(!localOwner&&!interactive&&remoteId&&(!session?.owner||session.owner===verifiedOwner))setOwner(verifiedOwner);
-      else{remoteId=null;baseline=null;dirty=false;lastSync=0;issue='';}
+      else{remoteId=null;baseline=null;dirty=false;syncConflict=false;lastSync=0;issue='';}
     }
     if(interactive){
       const file=await findDriveBackup();
       if(file){
-        if(!await restoreCloud(file,true))return cloudStatus('연결 보류 · 로컬 자료 보관');
+        if(!await restoreCloud(file,true)){
+          if(localOwner===verifiedOwner){connected=!!access;syncConflict=true;return cloudStatus('동기화 보류 · 기기 자료 보관',true)}
+          return cloudStatus('연결 보류 · 로컬 자료 보관');
+        }
       }else{
         if(library.length&&!confirm('현재 자료를 이 Google 계정에 처음 저장할까요?'))return cloudStatus('연결 보류 · 로컬 자료 보관');
         remoteId=null;
         baseline=null;
-        dirty=true;
+        dirty=true;syncConflict=false;
       }
     }else if(remoteId){
       const file=await api(driveFile(remoteId,'fields=id,version,trashed'));
@@ -291,15 +326,18 @@ async function openCloud(interactive){
     if(connected&&remoteId&&!dirty)lastSync=lastSync||Date.now();
     rememberCloud();
     cloudStatus(connected?'Drive 연결됨':'인증 만료 · 다시 연결',!connected);
-  }catch(e){cloudStatus(e.message,true)}
+  }catch(e){
+    if(syncConflict&&verifiedOwner===localOwner&&access&&Date.now()<expiresAt)connected=true;
+    cloudStatus(e.message,true)
+  }
   finally{
     busy=false;
-    if(connected&&dirty)queueCloud();
+    if(connected&&dirty&&(!syncConflict||readDeletedFiles(verifiedOwner).length))queueCloud();
   }
 }
 function connectCloud(){
   if(busy||authorizing)return;
-  if(connected&&access&&Date.now()<expiresAt)return syncCloud();
+  if(connected&&access&&Date.now()<expiresAt)return syncConflict&&!readDeletedFiles(verifiedOwner).length?openCloud(true):syncCloud();
   if(location.origin!==cloudOrigin)return cloudStatus('GitHub Pages에서 Google 연결 가능',true);
   if(!window.google?.accounts?.oauth2)return cloudStatus('Google 인증 로딩 실패 · 인터넷 확인',true);
   const finish=()=>{authorizing=false};
@@ -327,19 +365,39 @@ function connectCloud(){
 async function syncCloud(){
   clearTimeout(cloudTimer);
   cloudTimer=null;
-  if(!connected||!access||busy||!dirty)return;
+  if(!connected||!access||busy||!dirty||(syncConflict&&!readDeletedFiles(verifiedOwner).length))return;
   busy=true;
   const data=snapshot();
-  const uploadingOwner=verifiedOwner,submitted=readStars(uploadingOwner);
+  const uploadingOwner=verifiedOwner,submitted=readStars(uploadingOwner),deleted=readDeletedFiles(uploadingOwner);
+  let uploaded=JSON.parse(data),mergedConflict=false;
   let succeeded=false;
   try{
     if(remoteId){
       const meta=await api(driveFile(remoteId,'fields=version,trashed'));
-      if(meta.trashed||meta.version!==baseline){
-        connected=false;
-        throw Error('Drive 자료가 변경됨 · 로컬 자료를 보관했어요');
+      if(meta.trashed){
+        syncConflict=true;
+        throw Error('Drive 백업이 휴지통에 있어요 · Google 버튼에서 확인하세요');
       }
-      const result=await api('upload/'+driveFile(remoteId,'uploadType=media&fields=id,version'),{method:'PATCH',headers:{'Content-Type':'application/json'},body:data});
+      if(meta.version!==baseline||syncConflict){
+        if(!deleted.length){
+          syncConflict=true;
+          throw Error('다른 기기에서 Drive 자료가 변경됨 · Google 버튼에서 동기화를 확인하세요');
+        }
+        // Apply only the explicit deletion(s) to the newest remote copy. Never overwrite unrelated remote edits.
+        const latest=await api(driveFile(remoteId,'alt=media'));
+        if(!valid(latest)){syncConflict=true;throw Error('Drive 백업 형식 오류 · 기기 자료 보관')}
+        pruneDeleted(latest,deleted);
+        mergeStars(latest,uploadingOwner);
+        if(!sameStudyContent(latest.library,uploaded.library)){
+          uploaded=latest;
+          mergedConflict=true;
+        }
+        const check=await api(driveFile(remoteId,'fields=version,trashed'));
+        if(check.trashed||check.version!==meta.version){
+          syncConflict=true;throw Error('동시 변경 감지 · Google 버튼에서 동기화를 확인하세요');
+        }
+      }
+      const result=await api('upload/'+driveFile(remoteId,'uploadType=media&fields=id,version'),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(uploaded)});
       baseline=result.version;
     }else{
       const boundary='daenglish_'+crypto.randomUUID();
@@ -349,20 +407,25 @@ async function syncCloud(){
       remoteId=result.id;
       baseline=result.version;
     }
-    clearSyncedStars(JSON.parse(data),uploadingOwner,submitted);
-    dirty=snapshot()!==data;
+    clearSyncedStars(uploaded,uploadingOwner,submitted);
+    clearSyncedDeletes(uploaded,uploadingOwner,deleted);
+    dirty=mergedConflict||snapshot()!==data;
+    syncConflict=mergedConflict;
     succeeded=true;issue='';
     lastSync=Date.now();
     rememberCloud();
-    if(connected)cloudStatus('Drive 저장 완료');
+    if(connected){
+      if(mergedConflict){cloudStatus('삭제는 Drive에 저장됨 · 다른 변경사항은 Google 버튼에서 확인하세요',true);feedback('삭제 저장 완료 · 다른 기기의 변경사항 확인 필요')}
+      else{cloudStatus('Drive 저장 완료');if(deleted.length)feedback('삭제 내용 Drive 저장 완료')}
+    }
   }catch(e){cloudStatus(e.message,true)}
-  finally{busy=false;if(succeeded&&connected&&dirty)queueCloud()}
+  finally{busy=false;if(succeeded&&connected&&dirty&&(!syncConflict||readDeletedFiles(verifiedOwner).length))queueCloud()}
 }
 function queueCloud(){
   if(!remembered||applyingCloud)return;
   dirty=true;
   rememberCloud();
-  if(!connected||busy)return;
+  if(!connected||busy||(syncConflict&&!readDeletedFiles(verifiedOwner).length))return;
   clearTimeout(cloudTimer);
   cloudStatus('Drive 저장 대기 중');
   cloudTimer=setTimeout(syncCloud,1200);
@@ -380,7 +443,7 @@ $('cloudDisconnect').onclick=()=>{
   access=null;
   remoteId=null;
   baseline=null;
-  dirty=false;
+  dirty=false;syncConflict=false;
   issue='';
   lastSync=0;
   rememberCloud();
@@ -389,7 +452,7 @@ $('cloudDisconnect').onclick=()=>{
 };
 function resumeCloud(){
   if(location.origin!==cloudOrigin||!session)return;
-  ({access,expiresAt,remoteId,baseline,dirty,lastSync=0,issue=''}=session);
+  ({access,expiresAt,remoteId,baseline,dirty,lastSync=0,issue='',syncConflict=false}=session);
   remembered=true;
   if(!access||Date.now()>=expiresAt)return pauseCloud();
   watchExpiry();
