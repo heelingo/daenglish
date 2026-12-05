@@ -540,7 +540,9 @@ let coverTarget=null;let coverEpoch=0;let coverPage=0;function paintCovers(){let
 <style id="compact-library-cards">
 #library{grid-template-columns:repeat(auto-fill,minmax(92px,108px))!important;gap:12px!important;justify-content:start;align-items:stretch;overflow:visible!important}
 #library .item{border-radius:14px!important;padding:7px!important;background:#f3f3f3;min-width:0;min-height:0;overflow:hidden}
-#library .item.active{background:#222!important;border-color:#222!important;color:#fff}
+#library .item.active{background:#f1f1f1!important;border-color:#222!important;box-shadow:inset 0 0 0 2px #222;color:#181818}
+#library .item.active button,#library .item.active button:hover,#library .item.active button:focus,#library .item.active button:active{background:transparent!important;color:#181818!important;-webkit-text-fill-color:#181818}
+#library .item.active button span{color:#181818!important;-webkit-text-fill-color:#181818}
 #library .item button{gap:7px!important;color:inherit;justify-content:flex-start;height:100%}
 #library .item img{width:100%!important;aspect-ratio:1;object-fit:contain;padding:7px;box-sizing:border-box;border-radius:10px!important;background:#fff}
 #library .item span{font-size:12px!important;line-height:1.35;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:32px;width:100%;text-align:center}
