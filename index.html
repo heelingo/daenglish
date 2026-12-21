@@ -323,7 +323,7 @@ $('starFilter').onclick=()=>{starOnly=!starOnly;$('starFilter').setAttribute('ar
 $('voice').addEventListener('change',()=>{stop();render();});
 
 const accountPanel=$('accountPanel'),accountToggle=$('accountToggle');
-const workerURL='https://daenglish-ai.shdhssm.workers.dev';
+const workerURL='https://daenglish-ai.heelingo.workers.dev';
 try{localStorage.removeItem('daenglish-gemini-ticket-v20');localStorage.removeItem('daenglish-gemini-enabled')}catch{}
 accountToggle.onclick=()=>{accountPanel.hidden=!accountPanel.hidden;accountToggle.setAttribute('aria-expanded',String(!accountPanel.hidden));};
 $('googleSwitch').onclick=()=>connected?$('cloudDisconnect').click():connectCloud();
